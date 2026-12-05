@@ -8,8 +8,8 @@ Internal contextual failure raised by a bordered cohomological solve.
 # Fields
 
 - `category::Symbol` — `:outer_resonance`, `:factorisation`, `:solve`, or `:accuracy`.
-- `backend::Symbol` — selected linear solver (`:dense`, `:klu`, `:umfpack`, or
-  `:pardiso`).
+- `backend::Symbol` — selected linear solver (`:dense`, `:klu`, `:umfpack`, `:pardiso`,
+  or `:cholmod` for the real Cholesky path of a symmetric positive-definite monomial).
 - `index::Int` — position of the monomial in the active multiindex set.
 - `multiindex` — exponent vector of the failing monomial.
 - `superharmonic` — canonical superharmonic used to assemble the matrix.

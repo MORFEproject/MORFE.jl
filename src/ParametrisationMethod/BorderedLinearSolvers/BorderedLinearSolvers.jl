@@ -11,10 +11,13 @@ checkpoints.
 
 The supported sparse backends are KLU, UMFPACK, and extension-provided Pardiso. Automatic
 selection lets UMFPACK's symbolic analysis decide between UMFPACK and KLU (see
-[`_auto_suitesparse_backend`](@ref)); Pardiso runs only with `backend = :pardiso`. A cached
-factorisation is retained only after a successful factorisation; failed cached KLU and
-UMFPACK updates receive one fresh symbolic analysis before failure is reported. Failed KLU
-native storage is released before that recovery analysis begins.
+[`_auto_suitesparse_backend`](@ref)); Pardiso runs only with `backend = :pardiso`. With real,
+exactly symmetric operators, automatic selection also solves the fully non-resonant
+monomials with a real superharmonic by a real CHOLMOD Cholesky factorisation of `L(s)`
+when it is positive definite (see [`_CholeskyPath`](@ref)). A cached factorisation is
+retained only after a successful factorisation; failed cached KLU and UMFPACK updates
+receive one fresh symbolic analysis before failure is reported. Failed KLU native storage is
+released before that recovery analysis begins.
 
 # Source organisation
 
@@ -23,6 +26,7 @@ native storage is released before that recovery analysis begins.
 | `SolverState.jl` | Backend markers, constant-pattern sparse storage, and cache lifetime |
 | `FailureDiagnostics.jl` | Contextual failure categories and user-facing diagnostics |
 | `Factorisations.jl` | Typed KLU and UMFPACK symbolic/numeric factorisation reuse |
+| `SymmetricFactorisation.jl` | Real Cholesky path for symmetric positive-definite monomials |
 | `AccuracyControl.jl` | Sparse backward errors and iterative refinement |
 | `BorderedSolve.jl` | Backend dispatch, exact factor reuse, and in-place solves |
 """
@@ -30,7 +34,7 @@ module BorderedLinearSolvers
 
 using LinearAlgebra
 using SparseArrays
-using SparseArrays: UMFPACK
+using SparseArrays: UMFPACK, CHOLMOD
 using SparseArrays.UMFPACK: UmfpackLU
 # `_free_numeric` is KLU.jl-internal; see `_refactorise_klu!` for why it is needed.
 using KLU: KLUFactorization, klu, klu_factor!, _free_numeric
@@ -77,6 +81,7 @@ end
 include("SolverState.jl")
 include("FailureDiagnostics.jl")
 include("Factorisations.jl")
+include("SymmetricFactorisation.jl")
 include("AccuracyControl.jl")
 include("BorderedSolve.jl")
 

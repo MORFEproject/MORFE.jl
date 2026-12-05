@@ -24,13 +24,17 @@
 #    uses `klu_factor!`, which re-pivots while reusing the cached symbolic analysis;
 #    KLU's exported `klu!` is `klu_refactor` and freezes the pivots.
 #
-# 3. No symmetry is declared to any backend.  The bordered pattern is structurally
-#    symmetric whenever the L union pattern is — the border contributes a dense row
-#    together with its matching dense column — which is the common FE case.  A
-#    solver told to exploit that symmetry constrains its permutation to preserve it,
-#    forfeiting the cross-border row interchange property 1 depends on.  Each
-#    backend is left to analyse the matrix itself: no strategy is forced here, and
-#    no symmetric matrix type is declared to Pardiso (see ext/MORFEPardisoExt.jl).
+# 3. No symmetry is declared to any backend for a bordered matrix.  The bordered
+#    pattern is structurally symmetric whenever the L union pattern is — the border
+#    contributes a dense row together with its matching dense column — which is the
+#    common FE case.  A solver told to exploit that symmetry constrains its
+#    permutation to preserve it, forfeiting the cross-border row interchange property
+#    1 depends on.  Each backend is left to analyse the matrix itself: no strategy is
+#    forced here, and no symmetric matrix type is declared to Pardiso (see
+#    ext/MORFEPardisoExt.jl).  The one exception has no border to protect: a fully
+#    non-resonant monomial has the decoupled matrix [L(s) 0; 0 I], and when L(s) is
+#    real and symmetric positive definite `backend = :auto` factorises L(s) alone by
+#    Cholesky, which needs no pivoting (BorderedLinearSolvers' `_CholeskyPath`).
 # =============================================================================
 
 # =============================================================================
