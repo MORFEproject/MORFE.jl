@@ -1,6 +1,6 @@
 name = "MORFE"
 uuid = "5d3630f1-b769-440d-b6a6-faf39c53b66e"
-version = "0.2.0"
+version = "0.2.1"
 authors = [
     "Tiago Martins <tiago.martins@tum.de>",
     "Florian Tuschner <florian.tuschner@imfd.tu-freiberg.de>",
