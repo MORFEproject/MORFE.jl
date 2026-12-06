@@ -180,6 +180,27 @@ function _cholesky_factorise!(path::_CholeskyPath)
     end
 end
 
+# Whether SparseArrays defines CHOLMOD's in-place `ldiv!(x, F, b)` (Julia ≥ 1.12). Before
+# it, the call resolves to LinearAlgebra's generic fallback instead.
+const _CHOLMOD_IN_PLACE_LDIV = let
+    signature = Tuple{Vector{Float64}, CHOLMOD.Factor{Float64, Int}, Vector{Float64}}
+    which(ldiv!, signature).module === CHOLMOD
+end
+
+"""
+	_cholmod_ldiv!(x, factor, b) -> x
+
+Overwrite `x` with `factor \\ b` for a real CHOLMOD factor. SparseArrays gained the
+in-place `ldiv!(x, F, b)` for CHOLMOD factors with Julia 1.12. Earlier versions resolve
+that call to LinearAlgebra's generic fallback, which needs a two-argument `ldiv!(F, b)`
+that CHOLMOD never defined and throws a `MethodError`, so they solve with the allocating
+`factor \\ b`. The check is made once, at load time, on the method's owner.
+"""
+function _cholmod_ldiv!(x::Vector{Float64}, factor, b::Vector{Float64})
+    _CHOLMOD_IN_PLACE_LDIV && return ldiv!(x, factor, b)
+    return copyto!(x, factor \ b)
+end
+
 """
 	_CholeskyBordered{F, P}
 
@@ -187,6 +208,8 @@ The bordered solve of a qualifying monomial: `ldiv!(operator, x)` overwrites the
 `FOM` entries of `x` with `L(s)⁻¹ x[1:FOM]` by two real Cholesky solves (one for a real
 `x`) and leaves the border entries unchanged, which is the identity block of `[L 0; 0 I]`.
 It stands in for an LU factorisation in the backward-error check and iterative refinement.
+The solves go through [`_cholmod_ldiv!`](@ref), in place from Julia 1.12 and allocating
+before.
 """
 struct _CholeskyBordered{F, P <: _CholeskyPath}
     factor::F
@@ -201,8 +224,8 @@ function LinearAlgebra.ldiv!(operator::_CholeskyBordered, x::AbstractVector{T}) 
             path.real_part[i] = real(x[i])
             path.imaginary_part[i] = imag(x[i])
         end
-        ldiv!(path.solution_real, operator.factor, path.real_part)
-        ldiv!(path.solution_imaginary, operator.factor, path.imaginary_part)
+        _cholmod_ldiv!(path.solution_real, operator.factor, path.real_part)
+        _cholmod_ldiv!(path.solution_imaginary, operator.factor, path.imaginary_part)
         @inbounds for i in 1:n
             x[i] = complex(path.solution_real[i], path.solution_imaginary[i])
         end
@@ -210,7 +233,7 @@ function LinearAlgebra.ldiv!(operator::_CholeskyBordered, x::AbstractVector{T}) 
         @inbounds for i in 1:n
             path.real_part[i] = x[i]
         end
-        ldiv!(path.solution_real, operator.factor, path.real_part)
+        _cholmod_ldiv!(path.solution_real, operator.factor, path.real_part)
         @inbounds for i in 1:n
             x[i] = path.solution_real[i]
         end
