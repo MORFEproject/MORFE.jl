@@ -89,6 +89,42 @@ var TeamData = (function () {
 
     '</div>';
 
-  return { developers: developers, projectTeam: projectTeam };
+  var founders =
+    '<div class="team-head">' +
+    '  <div>' +
+    '    <div class="num">Group · 03</div>' +
+    '    <h2>Founders of MORFEProject.</h2>' +
+    '  </div>' +
+    '  <p class="desc">Started the MORFE project, from which MORFE.jl grew.</p>' +
+    '</div>' +
+    '<div class="team-grid two-col">' +
+
+    '  <div class="member">' +
+    '    <div class="portrait green"><img src="assets/portraits/cyril-touze.jpg" alt="Cyril Touzé" style="width:100%;height:100%;object-fit:cover;border-radius:3px;display:block;" /></div>' +
+    '    <h3>Cyril Touzé</h3>' +
+    '    <p class="role"><span style="color: var(--jl-green);">PI</span> · Theory</p>' +
+    '    <p class="affil">IMSIA · ENSTA Paris</p>' +
+    '    <p class="bio">Long-standing work on nonlinear normal forms, parametrisation methods, and reduction for thin structures. Provides the theoretical backbone of DPIM.</p>' +
+    '    <div class="links">' +
+    '      <a href="https://perso.ensta-paris.fr/~touze/index_en.html" target="_blank" rel="noopener">Profile ↗</a>' +
+    '      <a href="https://scholar.google.com/citations?user=FrR5k1MAAAAJ" target="_blank" rel="noopener">Scholar</a>' +
+    '    </div>' +
+    '  </div>' +
+
+    '  <div class="member">' +
+    '    <div class="portrait blue"><img src="assets/portraits/attilio-frangi.jpg" alt="Attilio Frangi" style="width:100%;height:100%;object-fit:cover;border-radius:3px;display:block;" /></div>' +
+    '    <h3>Attilio Frangi</h3>' +
+    '    <p class="role"><span style="color: var(--jl-blue);">PI</span> · MEMS · Multiphysics</p>' +
+    '    <p class="affil">Politecnico di Milano · DICA</p>' +
+    '    <p class="bio">Coupling DPIM with the MEMS pipeline at PoliMi: electrostatic, fluid-damping, thermo-elastic. Hosts the application case studies.</p>' +
+    '    <div class="links">' +
+    '      <a href="https://frangi.faculty.polimi.it/" target="_blank" rel="noopener">Profile ↗</a>' +
+    '      <a href="https://scholar.google.com/citations?user=PkKrBGEAAAAJ" target="_blank" rel="noopener">Scholar</a>' +
+    '    </div>' +
+    '  </div>' +
+
+    '</div>';
+
+  return { developers: developers, projectTeam: projectTeam, founders: founders };
 
 })();
