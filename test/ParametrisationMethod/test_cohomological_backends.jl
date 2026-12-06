@@ -20,6 +20,12 @@ end
 # A cubic term for the first-order saddle-point fixture of the automatic-backend test.
 cubic_saddle = MultilinearMap((res, x1, x2, x3) -> (@. res += -x1 * x2 * x3), (3,))
 
+# A quadratic term for the Cholesky-path fixture: without one, every even-degree
+# coefficient of a cubic model vanishes whichever factorisation computes it.
+function _symmetric_test_quadratic!(res, x1, x2)
+    @. res += -0.3 * x1 * x2
+end
+
 # Parameter-dependent terms for the cross-degree fixture: a stiffness change linear in the
 # external state, and a static load proportional to it.
 const _CROSS_DEGREE_K1 = [1.0 0.2; 0.2 0.5]
@@ -465,6 +471,198 @@ _cross_degree_load3!(res, r) = (res .+= _CROSS_DEGREE_G3 * r)
         saddle_model = NthOrderModel(
             (sparse(real(saddle)), sparse(1.0I, size(saddle)...)), (cubic_saddle,))
         @test state(saddle_model, ParametrisationOptions()).backend isa BLS.KLUBackend
+    end
+
+    @testset "real Cholesky path for symmetric positive-definite monomials" begin
+        n, ROM = 30, 2
+        K = spdiagm(-1 => fill(-1.0, n - 1), 0 => fill(2.0, n), 1 => fill(-1.0, n - 1))
+        Mass = spdiagm(0 => fill(1.0, n))
+        undamped = 0.0 * Mass
+        terms = (MultilinearMap(_symmetric_test_quadratic!, (2, 0)),
+            MultilinearMap(_checkpoint_test_cubic!, (3, 0)))
+        solver_state(model, options) = PS._make_sparse_solver(
+            typeof(first(model.linear_terms)), model.linear_terms, n, ROM, options)
+
+        # Only real, exactly symmetric sparse operators qualify, and only under `:auto`.
+        lopsided = copy(K)
+        lopsided[1, 2] += 1e-15
+        @test BLS._symmetric_real_operators((K, undamped, Mass))
+        @test !BLS._symmetric_real_operators((lopsided, undamped, Mass))
+        @test !BLS._symmetric_real_operators((complex(K), undamped, Mass))
+        @test !BLS._symmetric_real_operators((Matrix(K), Matrix(undamped), Matrix(Mass)))
+        symmetric_model = NthOrderModel((K, undamped, Mass), terms)
+        automatic = solver_state(symmetric_model, ParametrisationOptions())
+        # The symmetry check is deferred to the first candidate monomial: a solve without
+        # one never pays for it.
+        @test automatic.cholesky_enabled && automatic.cholesky_operators !== nothing
+        for backend in (:klu, :umfpack)
+            explicit = solver_state(symmetric_model, ParametrisationOptions(; backend))
+            @test !explicit.cholesky_enabled && explicit.cholesky_operators === nothing
+        end
+
+        # End to end: undamped (s = 0 at z₁z̄₁, z₁²z̄₁², …) and damped (every real s). The
+        # Cholesky path agrees with the LU of the bordered matrix and with the dense solve
+        # to rounding, with and without residual verification.
+        quiet_options(; kwargs...) = ParametrisationOptions(;
+            show_progress = false, verbose = false, kwargs...)
+        mset = all_multiindices_up_to(2, 6; min_degree = 1)
+        for C in (undamped, 0.002 * Mass + 0.001 * K)
+            sparse_symmetric = NthOrderModel((K, C, Mass), terms)
+            dense_symmetric = NthOrderModel((Matrix(K), Matrix(C), Matrix(Mass)), terms)
+            spectral = SpectralData(dense_symmetric,
+                spectrum(dense_symmetric; solver = DefaultEigensolver());
+                master = master_by_sorting(2))
+            rset = MORFE.Resonance.build_resonance_set(
+                sparse_symmetric, mset, spectral, resonance)
+            prepared = PS._prepare_solve(sparse_symmetric, mset, spectral, rset,
+                nothing, nothing, quiet_options())
+            PS._execute_problem_schedule!(prepared.W, prepared.R, prepared.ctx,
+                prepared.symmetry, sparse_symmetric, prepared.ml_cache, mset,
+                prepared.sparse_solver, prepared.checkpoint_session, nothing,
+                quiet_options())
+            @test prepared.sparse_solver.cholesky_factorisations > 0   # the path was taken
+            @test prepared.sparse_solver.cholesky_enabled              # and never failed
+            solve(model, options) = solve_parametrisation(model, mset, spectral, rset;
+                conjugate_permutation = nothing, options)
+            W_lu, R_lu = solve(sparse_symmetric, quiet_options(backend = :umfpack))
+            W_dense, R_dense = solve(dense_symmetric, quiet_options())
+            W_verified, R_verified = solve(sparse_symmetric,
+                quiet_options(residual_check = :backward_error))
+            W_auto, R_auto = prepared.W.poly.coefficients, prepared.R.poly.coefficients
+            @test W_auto != W_lu.poly.coefficients    # a different factorisation was used
+            @test relerr(W_auto, W_lu.poly.coefficients) <= 1e-11
+            @test relerr(R_auto, R_lu.poly.coefficients) <= 1e-11
+            # Sparse and dense LU already differ by up to 3e-10 on the undamped fixture,
+            # whose near-resonant monomials amplify rounding; the Cholesky path must stay
+            # as close to the dense solve as the LU path is.
+            lu_gap_W = relerr(W_lu.poly.coefficients, W_dense.poly.coefficients)
+            lu_gap_R = relerr(R_lu.poly.coefficients, R_dense.poly.coefficients)
+            @test relerr(W_auto, W_dense.poly.coefficients) <= 2 * lu_gap_W + 1e-12
+            @test relerr(R_auto, R_dense.poly.coefficients) <= 2 * lu_gap_R + 1e-12
+            @test relerr(W_verified.poly.coefficients, W_auto) <= 1e-12
+            @test relerr(R_verified.poly.coefficients, R_auto) <= 1e-12
+            # Reproducible: the Cholesky path depends only on the model, like the LU one.
+            for _ in 1:3
+                W_again, R_again = solve(sparse_symmetric, quiet_options())
+                @test W_again.poly.coefficients == W_auto
+                @test R_again.poly.coefficients == R_auto
+            end
+        end
+
+        # Unit level, on a bordered matrix assembled as for a fully non-resonant monomial.
+        unit_mset = MultiindexSet([SVector(1, 1)])
+        unit_resonances = MORFE.Resonance.empty_resonance_set(unit_mset, ROM)
+        no_resonance = SVector(false, false)
+        function unit_state(stiffness; options = nothing)
+            operators = (stiffness, undamped, Mass)
+            template, mappings = MORFE.InvarianceEquation.precompute_sparse_L_template(
+                operators)
+            state = BLS.SparseLinearSolverState{ComplexF64}(template, mappings, n, ROM;
+                options, linear_terms = operators)
+            return state, operators
+        end
+        function assemble!(state, operators, s)
+            MORFE.InvarianceEquation.build_sparse_L_and_rhs!(zeros(ComplexF64, n),
+                state.L_template, state.L_mappings, operators, s,
+                [zeros(ComplexF64, n) for _ in 1:2])
+            fill!(state.bordered.nzval, 0)
+            MORFE.InvarianceEquation.scatter_L_into_bordered!(
+                state.bordered, state.L_template)
+            for q in 1:ROM
+                state.bordered.nzval[state.bordered.colptr[n + q] + n + q - 1] = 1
+            end
+            return Matrix(state.bordered)
+        end
+        rhs = vcat(ComplexF64.(1:n) .+ 0.5im, zeros(ComplexF64, ROM))
+        solve!(state, s; reuse = false) = BLS._bordered_solve!(state, copy(rhs), s,
+            1, unit_mset[1], no_resonance, unit_resonances; reuse_factor = Val(reuse))
+
+        state, operators = unit_state(K)
+        dense_zero = assemble!(state, operators, 0.0 + 0.0im)
+        @test solve!(state, 0.0 + 0.0im) ≈ dense_zero \ rhs rtol = 1e-12
+        @test state.last_factor === :cholesky && state.fact === nothing
+        # Exact reuse of the Cholesky factor for an identical matrix.
+        @test solve!(state, 0.0 + 0.0im; reuse = true) ≈ dense_zero \ rhs rtol = 1e-12
+        @test state.last_factor === :cholesky
+        # A complex superharmonic takes the LU path.
+        s_complex = 0.3im
+        dense_complex = assemble!(state, operators, s_complex)
+        @test solve!(state, s_complex) ≈ dense_complex \ rhs rtol = 1e-12
+        @test state.last_factor === :lu
+        @test state.cholesky === nothing         # released before the LU factorisation
+        @test state.cholesky_factorisations == 1
+        lu_factor = state.fact
+        # After an intervening Cholesky solve, a reuse request refactorises instead of
+        # reaching back to the LU factor of an older matrix.
+        assemble!(state, operators, 0.0 + 0.0im)
+        solve!(state, 0.0 + 0.0im)
+        @test state.last_factor === :cholesky
+        dense_other = assemble!(state, operators, 0.7im)
+        @test solve!(state, 0.7im; reuse = true) ≈ dense_other \ rhs rtol = 1e-12
+        @test state.last_factor === :lu && state.fact === lu_factor   # symbolic kept
+        # A resonant monomial never takes the Cholesky path.
+        assemble!(state, operators, 0.0 + 0.0im)
+        BLS._bordered_solve!(state, copy(rhs), 0.0 + 0.0im, 1, unit_mset[1],
+            SVector(true, false), unit_resonances)
+        @test state.last_factor === :lu
+
+        # An indefinite L(0) falls back to LU and disables the path for the rest of the
+        # solve; every later candidate goes straight to LU.
+        indefinite_state, indefinite_operators = unit_state(K - 0.5 * Mass)
+        dense_indefinite = assemble!(indefinite_state, indefinite_operators, 0.0 + 0.0im)
+        @test !isposdef(Hermitian(Matrix(K - 0.5 * Mass)))
+        @test solve!(indefinite_state, 0.0 + 0.0im) ≈ dense_indefinite \ rhs rtol = 1e-12
+        @test !indefinite_state.cholesky_enabled
+        @test indefinite_state.cholesky === nothing
+        @test indefinite_state.last_factor === :lu
+
+        # A zero diagonal entry rules out positive definiteness without a factorisation
+        # attempt: the monomial goes straight to LU, and the path stays enabled.
+        zero_diagonal = copy(K)
+        zero_diagonal[n, n] = 0.0
+        @test issymmetric(zero_diagonal)
+        saddle_state, saddle_operators = unit_state(zero_diagonal)
+        dense_saddle = assemble!(saddle_state, saddle_operators, 0.0 + 0.0im)
+        @test solve!(saddle_state, 0.0 + 0.0im) ≈ dense_saddle \ rhs rtol = 1e-12
+        @test saddle_state.last_factor === :lu
+        @test saddle_state.cholesky_factorisations == 0
+        @test saddle_state.cholesky_enabled
+        @test saddle_state.cholesky === nothing
+
+        # Operators that are not exactly symmetric are found out at the first candidate,
+        # which disables the path for the rest of the solve; the solve itself is the LU one.
+        lopsided_state, lopsided_operators = unit_state(lopsided)
+        @test lopsided_state.cholesky_enabled           # not yet checked
+        dense_lopsided = assemble!(lopsided_state, lopsided_operators, 0.0 + 0.0im)
+        @test solve!(lopsided_state, 0.0 + 0.0im) ≈ dense_lopsided \ rhs rtol = 1e-12
+        @test !lopsided_state.cholesky_enabled
+        @test lopsided_state.cholesky_operators === nothing
+        @test lopsided_state.cholesky_factorisations == 0
+        @test lopsided_state.last_factor === :lu
+
+        # Verification and refinement run through the Cholesky operator, and an accuracy
+        # failure names it.
+        strict = ParametrisationOptions(residual_check = :backward_error,
+            residual_tolerance = 1e-30, max_refinement_steps = 1)
+        strict_state, strict_operators = unit_state(K; options = strict)
+        assemble!(strict_state, strict_operators, 0.0 + 0.0im)
+        failure = try
+            solve!(strict_state, 0.0 + 0.0im)
+            nothing
+        catch error
+            error
+        end
+        @test failure isa BLS._BorderedSolveFailure
+        @test failure.category == :accuracy
+        @test failure.backend == :cholmod
+        @test strict_state.refinement_count == 1
+
+        # The operator also solves a real right-hand side, leaving the border untouched.
+        real_state, real_operators = unit_state(K)
+        assemble!(real_state, real_operators, 0.0 + 0.0im)
+        operator = BLS._cholesky_operator!(real_state, false)
+        real_rhs = vcat(collect(1.0:n), [3.0, 4.0])
+        @test ldiv!(operator, copy(real_rhs)) ≈ vcat(Matrix(K) \ real_rhs[1:n], [3.0, 4.0])
     end
 
     @testset "bordered matrices from order-one data" begin

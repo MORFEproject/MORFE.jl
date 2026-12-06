@@ -140,7 +140,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <main class="docs-main">
   <div class="crumbs"><a href="index.html">MORFE.jl</a><span class="sep">/</span><span>Code Documentation</span></div>
   <h1>Code Documentation</h1>
-  <p class="lede">22 modules · 421 documented entries · generated 4 November 2026</p>
+  <p class="lede">22 modules · 432 documented entries · generated 28 November 2026</p>
   <p id="doc-search-status" class="doc-search-status" aria-live="polite" hidden></p>
   <div id="doc-search-results" class="doc-search-results" hidden></div>
 
@@ -162,9 +162,9 @@ document.addEventListener('DOMContentLoaded', function () {
   <div id="BorderedLinearSolvers" class="doc-module-h"><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L1" target="_blank" rel="noopener">BorderedLinearSolvers</a></div>
   <div class="doc-module-desc" data-module="BorderedLinearSolvers"><div class="markdown"><p>Numerical linear algebra for MORFE&#39;s constant-size bordered systems.</p>
 <p>This internal module owns sparse backend selection, constant-pattern solver state, symbolic-factorisation caching, numeric refactorisation, exact factor reuse, residual verification, iterative refinement, and Pardiso extension hooks. It deliberately does not assemble cohomological equations, schedule monomials, manage symmetry, or persist checkpoints.</p>
-<p>The supported sparse backends are KLU, UMFPACK, and extension-provided Pardiso. Automatic selection lets UMFPACK&#39;s symbolic analysis decide between UMFPACK and KLU &#40;see <a class="doc-ref" href="#BorderedLinearSolvers-_auto_suitesparse_backend"><code>_auto_suitesparse_backend</code></a>&#41;; Pardiso runs only with <code>backend &#61; :pardiso</code>. A cached factorisation is retained only after a successful factorisation; failed cached KLU and UMFPACK updates receive one fresh symbolic analysis before failure is reported. Failed KLU native storage is released before that recovery analysis begins.</p>
+<p>The supported sparse backends are KLU, UMFPACK, and extension-provided Pardiso. Automatic selection lets UMFPACK&#39;s symbolic analysis decide between UMFPACK and KLU &#40;see <a class="doc-ref" href="#BorderedLinearSolvers-_auto_suitesparse_backend"><code>_auto_suitesparse_backend</code></a>&#41;; Pardiso runs only with <code>backend &#61; :pardiso</code>. With real, exactly symmetric operators, automatic selection also solves the fully non-resonant monomials with a real superharmonic by a real CHOLMOD Cholesky factorisation of <code>L&#40;s&#41;</code> when it is positive definite &#40;see <a class="doc-ref" href="#BorderedLinearSolvers-_CholeskyPath"><code>_CholeskyPath</code></a>&#41;. A cached factorisation is retained only after a successful factorisation; failed cached KLU and UMFPACK updates receive one fresh symbolic analysis before failure is reported. Failed KLU native storage is released before that recovery analysis begins.</p>
 <h1>Source organisation</h1>
-<table><tr><th align="left">File</th><th align="left">Purpose</th></tr><tr><td align="left"><code>SolverState.jl</code></td><td align="left">Backend markers, constant-pattern sparse storage, and cache lifetime</td></tr><tr><td align="left"><code>FailureDiagnostics.jl</code></td><td align="left">Contextual failure categories and user-facing diagnostics</td></tr><tr><td align="left"><code>Factorisations.jl</code></td><td align="left">Typed KLU and UMFPACK symbolic/numeric factorisation reuse</td></tr><tr><td align="left"><code>AccuracyControl.jl</code></td><td align="left">Sparse backward errors and iterative refinement</td></tr><tr><td align="left"><code>BorderedSolve.jl</code></td><td align="left">Backend dispatch, exact factor reuse, and in-place solves</td></tr></table>
+<table><tr><th align="left">File</th><th align="left">Purpose</th></tr><tr><td align="left"><code>SolverState.jl</code></td><td align="left">Backend markers, constant-pattern sparse storage, and cache lifetime</td></tr><tr><td align="left"><code>FailureDiagnostics.jl</code></td><td align="left">Contextual failure categories and user-facing diagnostics</td></tr><tr><td align="left"><code>Factorisations.jl</code></td><td align="left">Typed KLU and UMFPACK symbolic/numeric factorisation reuse</td></tr><tr><td align="left"><code>SymmetricFactorisation.jl</code></td><td align="left">Real Cholesky path for symmetric positive-definite monomials</td></tr><tr><td align="left"><code>AccuracyControl.jl</code></td><td align="left">Sparse backward errors and iterative refinement</td></tr><tr><td align="left"><code>BorderedSolve.jl</code></td><td align="left">Backend dispatch, exact factor reuse, and in-place solves</td></tr></table>
 </div></div>
 <div class="doc doc-type" id="BorderedLinearSolvers-AbstractSparseBackend" data-doc-name="AbstractSparseBackend" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
@@ -240,11 +240,21 @@ document.addEventListener('DOMContentLoaded', function () {
 </li>
 <li><p><code>refinement_count::Int</code> — total KLU or UMFPACK refinement corrections performed.</p>
 </li>
+<li><p><code>cholesky_enabled::Bool</code> — whether qualifying monomials may use the real Cholesky factorisation of <a class="doc-ref" href="#BorderedLinearSolvers-_CholeskyPath"><code>_CholeskyPath</code></a>: <code>backend &#61; :auto</code> with a KLU or UMFPACK backend and <code>Float64</code> operators, pending the symmetry check below. Cleared for the rest of the solve when that check or a factorisation attempt fails.</p>
+</li>
+<li><p><code>cholesky_operators::Any</code> — the operators <code>B₀, …, B_ORD</code> while their exact symmetry is still unchecked, then <code>nothing</code>. The check &#40;<code><a class="doc-ref" href="#BorderedLinearSolvers-_symmetric_real_operators">_symmetric_real_operators</a></code>, one pass over every operator&#41; runs at the first qualifying monomial, so a solve with none never pays for it.</p>
+</li>
+<li><p><code>cholesky::Any</code> — the <a class="doc-ref" href="#BorderedLinearSolvers-_CholeskyPath"><code>_CholeskyPath</code></a>, <code>nothing</code> until the first qualifying monomial.</p>
+</li>
+<li><p><code>last_factor::Symbol</code> — <code>:lu</code>, <code>:cholesky</code> or <code>:none</code>: which factorisation the previous solve left current. Exact factor reuse reuses only that one, so a monomial never reuses an LU factor computed before an intervening Cholesky solve.</p>
+</li>
+<li><p><code>cholesky_factorisations::Int</code> — successful Cholesky factorisations so far, a diagnostic like <code>refinement_count</code>.</p>
+</li>
 </ul>
 <p><code>mutable</code> is load-bearing, not incidental: the Pardiso branch attaches a finaliser to release C-side memory, and Julia refuses to finalise an immutable object.</p>
 </div><div class="markdown"><pre><code>SparseLinearSolverState&#123;T&#125;&#40;L_template, L_mappings, FOM, ROM;
     options &#61; nothing, linear_terms &#61; nothing&#41; -&gt; SparseLinearSolverState</code></pre>
-<p>Initialise the sparse solver state and constant-pattern bordered template. Backend selection, residual verification, and refinement storage follow <code>options</code>. For <code>backend &#61; :auto</code>, <code>linear_terms</code> &#40;the operators <code>B₀, …, B_ORD</code>&#41; let <a class="doc-ref" href="#BorderedLinearSolvers-_auto_suitesparse_backend"><code>_auto_suitesparse_backend</code></a> choose between UMFPACK and KLU; without them, <code>:auto</code> falls back to KLU. Pardiso runs only with <code>backend &#61; :pardiso</code>.</p>
+<p>Initialise the sparse solver state and constant-pattern bordered template. Backend selection, residual verification, and refinement storage follow <code>options</code>. For <code>backend &#61; :auto</code>, <code>linear_terms</code> &#40;the operators <code>B₀, …, B_ORD</code>&#41; let <a class="doc-ref" href="#BorderedLinearSolvers-_auto_suitesparse_backend"><code>_auto_suitesparse_backend</code></a> choose between UMFPACK and KLU, and enable the real Cholesky path of <a class="doc-ref" href="#BorderedLinearSolvers-_CholeskyPath"><code>_CholeskyPath</code></a> when they are real and exactly symmetric; without them, <code>:auto</code> falls back to KLU alone. Pardiso runs only with <code>backend &#61; :pardiso</code>, and an explicit backend never hands a monomial to the Cholesky path.</p>
 </div>
   </div>
 </div>
@@ -271,7 +281,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <ul>
 <li><p><code>category::Symbol</code> — <code>:outer_resonance</code>, <code>:factorisation</code>, <code>:solve</code>, or <code>:accuracy</code>.</p>
 </li>
-<li><p><code>backend::Symbol</code> — selected linear solver &#40;<code>:dense</code>, <code>:klu</code>, <code>:umfpack</code>, or <code>:pardiso</code>&#41;.</p>
+<li><p><code>backend::Symbol</code> — selected linear solver &#40;<code>:dense</code>, <code>:klu</code>, <code>:umfpack</code>, <code>:pardiso</code>, or <code>:cholmod</code> for the real Cholesky path of a symmetric positive-definite monomial&#41;.</p>
 </li>
 <li><p><code>index::Int</code> — position of the monomial in the active multiindex set.</p>
 </li>
@@ -293,10 +303,56 @@ document.addEventListener('DOMContentLoaded', function () {
 </div>
   </div>
 </div>
+<div class="doc doc-type" id="BorderedLinearSolvers-_CholeskyBordered" data-doc-name="_CholeskyBordered" data-doc-module="BorderedLinearSolvers">
+  <div class="doc-sig">
+    <span class="badge t">type</span>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SymmetricFactorisation.jl#L183" target="_blank" rel="noopener">_CholeskyBordered</a></code>
+  </div>
+  <div class="doc-body">
+<div class="markdown"><pre><code>_CholeskyBordered&#123;F, P&#125;</code></pre>
+<p>The bordered solve of a qualifying monomial: <code>ldiv&#33;&#40;operator, x&#41;</code> overwrites the first <code>FOM</code> entries of <code>x</code> with <code>L&#40;s&#41;⁻¹ x&#91;1:FOM&#93;</code> by two real Cholesky solves &#40;one for a real <code>x</code>&#41; and leaves the border entries unchanged, which is the identity block of <code>&#91;L 0; 0 I&#93;</code>. It stands in for an LU factorisation in the backward-error check and iterative refinement.</p>
+</div>
+  </div>
+</div>
+<div class="doc doc-type" id="BorderedLinearSolvers-_CholeskyPath" data-doc-name="_CholeskyPath" data-doc-module="BorderedLinearSolvers">
+  <div class="doc-sig">
+    <span class="badge t">type</span>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SymmetricFactorisation.jl#L21" target="_blank" rel="noopener">_CholeskyPath</a></code>
+  </div>
+  <div class="doc-body">
+<div class="markdown"><pre><code>_CholeskyPath&#123;Ti&#125;</code></pre>
+<p>Real CHOLMOD Cholesky factorisation of <code>L&#40;s&#41;</code> for monomials whose bordered system needs no LU factorisation. A monomial qualifies when</p>
+<ol>
+<li><p>no master mode is resonant, so the bordered matrix is exactly <code>&#91;L&#40;s&#41; 0; 0 I&#93;</code> &#40;the border columns are zero and every orthogonality row is the trivial row pinning <code>R&#91;r, α&#93; &#61; 0</code>, with a zero right-hand side&#41;;</p>
+</li>
+<li><p>the superharmonic <code>s</code> is real, which with real symmetric operators makes <code>L&#40;s&#41;</code> real and symmetric;</p>
+</li>
+<li><p><code>L&#40;s&#41;</code> is positive definite: a real, positive diagonal is checked first &#40;<a class="doc-ref" href="#BorderedLinearSolvers-_plausibly_positive_definite"><code>_plausibly_positive_definite</code></a>&#41;, and the factorisation decides the rest.</p>
+</li>
+</ol>
+<p>Then the bordered solve decouples into <code>L&#40;s&#41; x &#61; b</code> and an unchanged border, and the Cholesky factorisation solves the first block in real arithmetic: for the clamped SVK beam with 146,421 DoFs, 1.2 s and a 0.6 GB factor against 12 s and 8.6 GB for the complex LU of the bordered matrix. Property 1 of the bordered solve &#40;see <code>EquationAssembly.jl</code>&#41; does not apply: without a resonant border there is no near-singular block whose stability depends on exchanging rows across the border, and Cholesky of a positive-definite matrix is backward stable without pivoting.</p>
+<p>Undamped structural models meet conditions 1–3 at the monomials with <code>s &#61; 0</code> &#40;<code>z₁z̄₁</code>, <code>z₁²z̄₁²</code>, frozen parameters&#41;, damped ones at all monomials with a real superharmonic. A real but indefinite <code>L&#40;s&#41;</code> &#40;<code>s</code> imaginary&#41; is never attempted, nor one with a zero or negative diagonal entry. A failed attempt — <code>L&#40;s&#41;</code> not positive definite despite a positive diagonal, for instance a singular stiffness — disables the path for the rest of the solve, so at most one Cholesky factorisation, a fraction of an LU one, is ever wasted.</p>
+<h1>Fields</h1>
+<ul>
+<li><p><code>lower::Any</code> — the real lower triangle of <code>L&#40;s&#41;</code> as a <code>CHOLMOD.Sparse&#123;Float64, Ti&#125;</code> &#40;lower storage, <code>stype &#61; -1</code>&#41;, allocated by CHOLMOD and refactorised in place, so no copy is made per factorisation. Its pattern is fixed, so consecutive Cholesky solves share one symbolic analysis.</p>
+</li>
+<li><p><code>values::Vector&#123;Float64&#125;</code> — its value array, wrapped without copying; valid only while <code>lower</code> is.</p>
+</li>
+<li><p><code>factor::Any</code> — the CHOLMOD factor, <code>nothing</code> until the first successful factorisation.</p>
+</li>
+<li><p><code>real_part</code>, <code>imaginary_part</code>, <code>solution_real</code>, <code>solution_imaginary</code> — length-<code>FOM</code> workspaces splitting a complex right-hand side into the two real solves.</p>
+</li>
+</ul>
+<p>Both CHOLMOD objects are freed explicitly &#40;<a class="doc-ref" href="#BorderedLinearSolvers-_release_cholesky!"><code>_release_cholesky&#33;</code></a>&#41; before every LU factorisation, and the LU factor before every Cholesky one, so the peak memory never exceeds that of the LU path alone. Nothing is left for the garbage collector, which cannot run inside the next factorisation.</p>
+</div><div class="markdown"><pre><code>_CholeskyPath&#40;L_template&#41; -&gt; _CholeskyPath</code></pre>
+<p>Allocate the lower triangle of the <code>FOM × FOM</code> workspace <code>L_template</code> as a CHOLMOD sparse matrix and write its pattern, then allocate the real workspaces. Called on the first qualifying monomial after an LU solve, so models that never use the path never pay for it.</p>
+</div>
+  </div>
+</div>
 <div class="doc doc-function" id="BorderedLinearSolvers-_auto_suitesparse_backend" data-doc-name="_auto_suitesparse_backend" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SolverState.jl#L124" target="_blank" rel="noopener">_auto_suitesparse_backend</a>(matrix::SparseArrays.SparseMatrixCSC)</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SolverState.jl#L144" target="_blank" rel="noopener">_auto_suitesparse_backend</a>(matrix::SparseArrays.SparseMatrixCSC)</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><pre><code>_auto_suitesparse_backend&#40;matrix&#41; -&gt; Symbol</code></pre>
@@ -333,9 +389,9 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="doc doc-function" id="BorderedLinearSolvers-_bordered_solve!" data-doc-name="_bordered_solve!" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedSolve.jl#L90" target="_blank" rel="noopener">_bordered_solve!</a>(ss::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.KLUBackend{VERIFY}}, solution::AbstractVector, superharmonic, index::Int64, multiindex, resonance, resonance_set; reuse_factor) where {T, VERIFY}</code>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedSolve.jl#L90" target="_blank" rel="noopener">_bordered_solve!</a>(ss::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.UMFPACKBackend{VERIFY}}, solution::AbstractVector, superharmonic, index::Int64, multiindex, resonance, resonance_set; reuse_factor) where {T, VERIFY}</code>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedSolve.jl#L90" target="_blank" rel="noopener">_bordered_solve!</a>(ss::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.PardisoBackend{P, VERIFY}}, solution::AbstractVector, superharmonic, index::Int64, multiindex, resonance, resonance_set; reuse_factor) where {T, P, VERIFY}</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedSolve.jl#L133" target="_blank" rel="noopener">_bordered_solve!</a>(ss::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.KLUBackend{VERIFY}}, solution::AbstractVector, superharmonic, index::Int64, multiindex, resonance, resonance_set; reuse_factor) where {T, VERIFY}</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedSolve.jl#L133" target="_blank" rel="noopener">_bordered_solve!</a>(ss::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.UMFPACKBackend{VERIFY}}, solution::AbstractVector, superharmonic, index::Int64, multiindex, resonance, resonance_set; reuse_factor) where {T, VERIFY}</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedSolve.jl#L133" target="_blank" rel="noopener">_bordered_solve!</a>(ss::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.PardisoBackend{P, VERIFY}}, solution::AbstractVector, superharmonic, index::Int64, multiindex, resonance, resonance_set; reuse_factor) where {T, P, VERIFY}</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><pre><code>_bordered_solve&#33;&#40;state, solution, superharmonic, index, multiindex,
@@ -377,14 +433,59 @@ document.addEventListener('DOMContentLoaded', function () {
 </div>
   </div>
 </div>
+<div class="doc doc-function" id="BorderedLinearSolvers-_cholesky_candidate" data-doc-name="_cholesky_candidate" data-doc-module="BorderedLinearSolvers">
+  <div class="doc-sig">
+    <span class="badge f">function</span>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SymmetricFactorisation.jl#L221" target="_blank" rel="noopener">_cholesky_candidate</a>(ss::SparseLinearSolverState, superharmonic, resonance)</code>
+  </div>
+  <div class="doc-body">
+<div class="markdown"><pre><code>_cholesky_candidate&#40;state, superharmonic, resonance&#41; -&gt; Bool</code></pre>
+<p>The conditions of the Cholesky path that cost nothing to check: the path is enabled for this solve, no master mode is resonant, and the superharmonic is real. The exact symmetry of the operators is checked once, at the first candidate &#40;<a class="doc-ref" href="#BorderedLinearSolvers-_cholesky_operator!"><code>_cholesky_operator&#33;</code></a>&#41;.</p>
+</div>
+  </div>
+</div>
+<div class="doc doc-function" id="BorderedLinearSolvers-_cholesky_factorise!" data-doc-name="_cholesky_factorise!" data-doc-module="BorderedLinearSolvers">
+  <div class="doc-sig">
+    <span class="badge f">function</span>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SymmetricFactorisation.jl#L156" target="_blank" rel="noopener">_cholesky_factorise!</a>(path::MORFE.BorderedLinearSolvers._CholeskyPath)</code>
+  </div>
+  <div class="doc-body">
+<div class="markdown"><pre><code>_cholesky_factorise&#33;&#40;path&#41; -&gt; CHOLMOD factor or nothing</code></pre>
+<p>Factorise <code>path.lower</code>, reusing the symbolic analysis of the previous factor. Return <code>nothing</code> when CHOLMOD reports that the matrix is not positive definite or raises a recoverable exception; the caller then disables the path and solves by LU.</p>
+</div>
+  </div>
+</div>
+<div class="doc doc-function" id="BorderedLinearSolvers-_cholesky_operator!" data-doc-name="_cholesky_operator!" data-doc-module="BorderedLinearSolvers">
+  <div class="doc-sig">
+    <span class="badge f">function</span>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SymmetricFactorisation.jl#L232" target="_blank" rel="noopener">_cholesky_operator!</a>(ss::SparseLinearSolverState, reuse::Bool)</code>
+  </div>
+  <div class="doc-body">
+<div class="markdown"><pre><code>_cholesky_operator&#33;&#40;state, reuse&#41; -&gt; _CholeskyBordered or nothing</code></pre>
+<p>Return the Cholesky solve operator of the current monomial, factorising <code>L&#40;s&#41;</code> unless <code>reuse</code> is set and the previous solve used the Cholesky path &#40;exact factor reuse: the caller guarantees the same matrix&#41;. At the first candidate of a solve, check that every operator is real and exactly symmetric &#40;<a class="doc-ref" href="#BorderedLinearSolvers-_symmetric_real_operators"><code>_symmetric_real_operators</code></a>&#41;; if one is not, disable the path. Return <code>nothing</code>, leaving everything as it was, when <code>L&#40;s&#41;</code> fails the necessary conditions of <a class="doc-ref" href="#BorderedLinearSolvers-_plausibly_positive_definite"><code>_plausibly_positive_definite</code></a>; and when the path cannot be built or the factorisation fails, in which case the path is disabled and its storage freed for the rest of the solve.</p>
+<p>Once those conditions hold, the numeric LU factor is freed before CHOLMOD allocates anything, so the two factors never coexist. The next LU solve recomputes it in any case: exact reuse never reaches back across a Cholesky attempt.</p>
+</div>
+  </div>
+</div>
 <div class="doc doc-function" id="BorderedLinearSolvers-_configured_residual_tolerance" data-doc-name="_configured_residual_tolerance" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L63" target="_blank" rel="noopener">_configured_residual_tolerance</a>(::Type{T}, options) where T</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L67" target="_blank" rel="noopener">_configured_residual_tolerance</a>(::Type{T}, options) where T</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><pre><code>_configured_residual_tolerance&#40;T, options&#41; -&gt; tolerance or nothing</code></pre>
 <p>Resolve the backward-error threshold in the real scalar type associated with <code>T</code>. <code>options &#61; nothing</code> selects the standard checked default used by the low-level constructor.</p>
+</div>
+  </div>
+</div>
+<div class="doc doc-function" id="BorderedLinearSolvers-_copy_lower!" data-doc-name="_copy_lower!" data-doc-module="BorderedLinearSolvers">
+  <div class="doc-sig">
+    <span class="badge f">function</span>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SymmetricFactorisation.jl#L137" target="_blank" rel="noopener">_copy_lower!</a>(path::MORFE.BorderedLinearSolvers._CholeskyPath, L_template::SparseArrays.SparseMatrixCSC)</code>
+  </div>
+  <div class="doc-body">
+<div class="markdown"><pre><code>_copy_lower&#33;&#40;path, L_template&#41; -&gt; nothing</code></pre>
+<p>Write the real parts of the lower triangle of <code>L&#40;s&#41;</code> into the CHOLMOD matrix <code>path.lower</code>, in its column-major order.</p>
 </div>
   </div>
 </div>
@@ -397,6 +498,20 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="markdown"><pre><code>_discard_klu_factor&#33;&#40;state, factorisation&#41; -&gt; nothing</code></pre>
 <p>Remove a failed KLU factorisation from <code>state</code> and release its native symbolic and numeric storage before another analysis begins. Merely assigning <code>nothing</code> to <code>state.fact</code> would leave that storage alive until garbage collection, which can retain damaged KLU state across the immediate recovery attempt on Windows.</p>
 <p><code>Base.finalize</code> is Julia&#39;s required external spelling; it runs the finaliser already owned by <code>KLUFactorization</code> and prevents it from running twice later.</p>
+</div>
+  </div>
+</div>
+<div class="doc doc-function" id="BorderedLinearSolvers-_finish_suite_sparse_solve!" data-doc-name="_finish_suite_sparse_solve!" data-doc-module="BorderedLinearSolvers">
+  <div class="doc-sig">
+    <span class="badge f">function</span>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedSolve.jl#L85" target="_blank" rel="noopener">_finish_suite_sparse_solve!</a>(ss::SparseLinearSolverState, factorisation, backend::Symbol, recovery_attempted::Bool, solution::AbstractVector, norm_b, superharmonic, index::Int64, multiindex, resonance, resonance_set, ::Val{VERIFY}) where VERIFY</code>
+  </div>
+  <div class="doc-body">
+<div class="markdown"><pre><code>_finish_suite_sparse_solve&#33;&#40;state, factorisation, backend, recovery_attempted,
+	solution, norm_b, superharmonic, index, multiindex, resonance, resonance_set,
+	Val&#40;VERIFY&#41;&#41; -&gt; solution</code></pre>
+<p>Apply <code>factorisation</code> — an LU factor or a <a class="doc-ref" href="#BorderedLinearSolvers-_CholeskyBordered"><code>_CholeskyBordered</code></a> operator — to <code>solution</code> in place and, when <code>VERIFY</code>, check the backward error against the bordered matrix with iterative refinement. <code>backend</code> names the factorisation in diagnostics.</p>
+<p><code>factorisation</code> is not specialised on. Its type is known only at run time &#40;<code>state.fact</code> is untyped&#41;, so a specialising method would be reached by dynamic dispatch, which boxes the unboxed arguments &#40;<code>superharmonic</code>, <code>norm_b</code>, <code><a class="doc-ref" href="#Multiindices-multiindex">multiindex</a></code>, …&#41; on every solve. Without specialisation the call is resolved statically and only <code>ldiv&#33;</code> and the refinement dispatch on the factorisation, as they did when this code was inline.</p>
 </div>
   </div>
 </div>
@@ -433,7 +548,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="doc doc-function" id="BorderedLinearSolvers-_pardiso_factorise_solve!" data-doc-name="_pardiso_factorise_solve!" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L54" target="_blank" rel="noopener">_pardiso_factorise_solve!</a>(args...)</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L58" target="_blank" rel="noopener">_pardiso_factorise_solve!</a>(args...)</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><p>Run Pardiso numeric factorisation followed by a solve.</p>
@@ -443,7 +558,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="doc doc-function" id="BorderedLinearSolvers-_pardiso_prepare!" data-doc-name="_pardiso_prepare!" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L51" target="_blank" rel="noopener">_pardiso_prepare!</a>(args...)</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L55" target="_blank" rel="noopener">_pardiso_prepare!</a>(args...)</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><p>Run Pardiso configuration and symbolic analysis for a bordered matrix.</p>
@@ -453,7 +568,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="doc doc-function" id="BorderedLinearSolvers-_pardiso_release!" data-doc-name="_pardiso_release!" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L60" target="_blank" rel="noopener">_pardiso_release!</a>(args...)</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L64" target="_blank" rel="noopener">_pardiso_release!</a>(args...)</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><p>Release extension-owned Pardiso factorisation storage.</p>
@@ -463,17 +578,28 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="doc doc-function" id="BorderedLinearSolvers-_pardiso_solve!" data-doc-name="_pardiso_solve!" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L57" target="_blank" rel="noopener">_pardiso_solve!</a>(args...)</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L61" target="_blank" rel="noopener">_pardiso_solve!</a>(args...)</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><p>Solve with the current Pardiso numeric factorisation.</p>
 </div>
   </div>
 </div>
+<div class="doc doc-function" id="BorderedLinearSolvers-_plausibly_positive_definite" data-doc-name="_plausibly_positive_definite" data-doc-module="BorderedLinearSolvers">
+  <div class="doc-sig">
+    <span class="badge f">function</span>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SymmetricFactorisation.jl#L111" target="_blank" rel="noopener">_plausibly_positive_definite</a>(matrix::SparseArrays.SparseMatrixCSC)</code>
+  </div>
+  <div class="doc-body">
+<div class="markdown"><pre><code>_plausibly_positive_definite&#40;matrix&#41; -&gt; Bool</code></pre>
+<p>Necessary conditions for <code>L&#40;s&#41;</code> to be real and positive definite, checked before anything is released or allocated. Every stored entry must have a zero imaginary part: true by construction for real operators and a real <code>s</code>, so this only guards the eligibility rule. Every diagonal entry must be stored and positive: this excludes, without a factorisation attempt, indefinite matrices with a zero or negative diagonal, such as the zero pressure block of a symmetric saddle-point model. A matrix that passes may still be indefinite; the factorisation decides.</p>
+</div>
+  </div>
+</div>
 <div class="doc doc-function" id="BorderedLinearSolvers-_refactorise!" data-doc-name="_refactorise!" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/Factorisations.jl#L159" target="_blank" rel="noopener">_refactorise!</a>(ss::SparseLinearSolverState, A::SparseArrays.SparseMatrixCSC)</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/Factorisations.jl#L179" target="_blank" rel="noopener">_refactorise!</a>(ss::SparseLinearSolverState, A::SparseArrays.SparseMatrixCSC)</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><p>Backward-compatible internal alias for <a class="doc-ref" href="#BorderedLinearSolvers-_refactorise_klu!"><code>_refactorise_klu&#33;</code></a>.</p>
@@ -523,12 +649,36 @@ document.addEventListener('DOMContentLoaded', function () {
 </div>
   </div>
 </div>
+<div class="doc doc-function" id="BorderedLinearSolvers-_release_cholesky!" data-doc-name="_release_cholesky!" data-doc-module="BorderedLinearSolvers">
+  <div class="doc-sig">
+    <span class="badge f">function</span>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SymmetricFactorisation.jl#L286" target="_blank" rel="noopener">_release_cholesky!</a>(ss::SparseLinearSolverState)</code>
+  </div>
+  <div class="doc-body">
+<div class="markdown"><pre><code>_release_cholesky&#33;&#40;state&#41; -&gt; nothing</code></pre>
+<p>Free the CHOLMOD factor and the CHOLMOD copy of the lower triangle before an LU factorisation, so that the LU and Cholesky factors never coexist; kept alive, they raised the peak memory of the 146,421-DoF beam by 1 GB. Both are freed at once through their finalisers rather than left to the garbage collector. The next qualifying monomial rebuilds the path and analyses it again, a fraction of its numeric factorisation; consecutive Cholesky solves still share one analysis.</p>
+</div>
+  </div>
+</div>
+<div class="doc doc-function" id="BorderedLinearSolvers-_release_lu_numeric!" data-doc-name="_release_lu_numeric!" data-doc-module="BorderedLinearSolvers">
+  <div class="doc-sig">
+    <span class="badge f">function</span>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/Factorisations.jl#L159" target="_blank" rel="noopener">_release_lu_numeric!</a>(ss::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.UMFPACKBackend}) where T</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/Factorisations.jl#L159" target="_blank" rel="noopener">_release_lu_numeric!</a>(ss::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.KLUBackend}) where T</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/Factorisations.jl#L159" target="_blank" rel="noopener">_release_lu_numeric!</a>(::SparseLinearSolverState)</code>
+  </div>
+  <div class="doc-body">
+<div class="markdown"><pre><code>_release_lu_numeric&#33;&#40;state&#41; -&gt; nothing</code></pre>
+<p>Free the numeric part of the cached LU factorisation, keeping its symbolic analysis, when a Cholesky solve takes over &#40;<a class="doc-ref" href="#BorderedLinearSolvers-_cholesky_operator!"><code>_cholesky_operator&#33;</code></a>&#41;. The next LU solve recomputes the numeric factor in any case — exact reuse never reaches back across an intervening Cholesky solve — so this only lowers the peak memory, by up to a complete complex LU factor &#40;8.6 GB for a structural model with 146,421 DoFs&#41;. Both backends tolerate a second release: KLU&#39;s <code>_free_numeric</code> and UMFPACK&#39;s numeric finaliser leave a null handle behind.</p>
+</div>
+  </div>
+</div>
 <div class="doc doc-function" id="BorderedLinearSolvers-_release_pardiso!" data-doc-name="_release_pardiso!" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SolverState.jl#L233" target="_blank" rel="noopener">_release_pardiso!</a>(state::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.KLUBackend}) where T</code>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SolverState.jl#L233" target="_blank" rel="noopener">_release_pardiso!</a>(state::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.UMFPACKBackend}) where T</code>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SolverState.jl#L233" target="_blank" rel="noopener">_release_pardiso!</a>(state::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.PardisoBackend}) where T</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SolverState.jl#L261" target="_blank" rel="noopener">_release_pardiso!</a>(state::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.KLUBackend}) where T</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SolverState.jl#L261" target="_blank" rel="noopener">_release_pardiso!</a>(state::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.UMFPACKBackend}) where T</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SolverState.jl#L261" target="_blank" rel="noopener">_release_pardiso!</a>(state::SparseLinearSolverState{T, &lt;:MORFE.BorderedLinearSolvers.PardisoBackend}) where T</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><pre><code>_release_pardiso&#33;&#40;state&#41; -&gt; nothing</code></pre>
@@ -539,7 +689,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="doc doc-function" id="BorderedLinearSolvers-_representative_bordered" data-doc-name="_representative_bordered" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SolverState.jl#L155" target="_blank" rel="noopener">_representative_bordered</a>(bordered::SparseArrays.SparseMatrixCSC, L_template::SparseArrays.SparseMatrixCSC, L_mappings::Vector{Vector{Int64}}, linear_terms)</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SolverState.jl#L175" target="_blank" rel="noopener">_representative_bordered</a>(bordered::SparseArrays.SparseMatrixCSC, L_template::SparseArrays.SparseMatrixCSC, L_mappings::Vector{Vector{Int64}}, linear_terms)</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><pre><code>_representative_bordered&#40;bordered, L_template, L_mappings, linear_terms&#41; -&gt; matrix</code></pre>
@@ -587,6 +737,18 @@ document.addEventListener('DOMContentLoaded', function () {
   </div>
   <div class="doc-body">
 <div class="markdown"><p>Shared allocation-conscious solve for the built-in KLU and UMFPACK backends.</p>
+<p>A fully non-resonant monomial with a real superharmonic first tries the real Cholesky path &#40;<a class="doc-ref" href="#BorderedLinearSolvers-_CholeskyPath"><code>_CholeskyPath</code></a>&#41; when the solver state enables it; any other monomial, and one whose <code>L&#40;s&#41;</code> turns out not to be real or positive definite, is factorised by the selected LU backend. Exact factor reuse &#40;<code>REUSE</code>&#41; reuses only the factorisation the previous solve left current &#40;<code>state.last_factor</code>&#41;.</p>
+</div>
+  </div>
+</div>
+<div class="doc doc-function" id="BorderedLinearSolvers-_symmetric_real_operators" data-doc-name="_symmetric_real_operators" data-doc-module="BorderedLinearSolvers">
+  <div class="doc-sig">
+    <span class="badge f">function</span>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/SymmetricFactorisation.jl#L3" target="_blank" rel="noopener">_symmetric_real_operators</a>(linear_terms)</code>
+  </div>
+  <div class="doc-body">
+<div class="markdown"><pre><code>_symmetric_real_operators&#40;linear_terms&#41; -&gt; Bool</code></pre>
+<p>Whether every operator <code>Bₖ</code> is real-valued and exactly symmetric, the precondition of the Cholesky path &#40;<a class="doc-ref" href="#BorderedLinearSolvers-_CholeskyPath"><code>_CholeskyPath</code></a>&#41;. Then <code>L&#40;s&#41; &#61; Σₖ sᵏ Bₖ</code> is real and symmetric for every real superharmonic <code>s</code>, entry by entry and bit for bit, because the Horner pass evaluates <code>L&#91;i, j&#93;</code> and <code>L&#91;j, i&#93;</code> from equal values in the same order. The symmetry check is exact: operators assembled by integrating both triangles of every element matrix differ by rounding and do not qualify &#40;MORFEFerrite&#39;s structural assembly mirrors the upper triangle for this reason&#41;.</p>
 </div>
   </div>
 </div>
@@ -603,7 +765,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="doc doc-function" id="BorderedLinearSolvers-_try_build_pardiso_solver" data-doc-name="_try_build_pardiso_solver" data-doc-module="BorderedLinearSolvers">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L42" target="_blank" rel="noopener">_try_build_pardiso_solver</a>(...)</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/BorderedLinearSolvers/BorderedLinearSolvers.jl#L46" target="_blank" rel="noopener">_try_build_pardiso_solver</a>(...)</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><pre><code>_try_build_pardiso_solver&#40;&#41; -&gt; solver or nothing</code></pre>
@@ -811,8 +973,8 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="doc doc-function" id="CohomologicalEquations-_assemble_bordered_system!" data-doc-name="_assemble_bordered_system!" data-doc-module="CohomologicalEquations">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L42" target="_blank" rel="noopener">_assemble_bordered_system!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics) where {T, ORD, ORDP1, NVAR, FOM, LT, MT&lt;:SparseMatrixCSC, ROM}</code>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L42" target="_blank" rel="noopener">_assemble_bordered_system!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics) where {T, ORD, ORDP1, NVAR, FOM, LT, MT, ROM}</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L46" target="_blank" rel="noopener">_assemble_bordered_system!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics) where {T, ORD, ORDP1, NVAR, FOM, LT, MT&lt;:SparseMatrixCSC, ROM}</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L46" target="_blank" rel="noopener">_assemble_bordered_system!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics) where {T, ORD, ORDP1, NVAR, FOM, LT, MT, ROM}</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><pre><code>_assemble_bordered_system&#33;&#40;ctx, s, resonance, lower_order_couplings, external_dynamics&#41;</code></pre>
@@ -846,7 +1008,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="doc doc-function" id="CohomologicalEquations-_dense_backward_error" data-doc-name="_dense_backward_error" data-doc-module="CohomologicalEquations">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L85" target="_blank" rel="noopener">_dense_backward_error</a>(A, x, b)</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L89" target="_blank" rel="noopener">_dense_backward_error</a>(A, x, b)</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><pre><code>_dense_backward_error&#40;A, x, b&#41; -&gt; Real</code></pre>
@@ -906,10 +1068,10 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="doc doc-function" id="CohomologicalEquations-_solve_monomial!" data-doc-name="_solve_monomial!" data-doc-module="CohomologicalEquations">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L112" target="_blank" rel="noopener">_solve_monomial!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, index::Int64, multiindex, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics) where {T, ORD, ORDP1, NVAR, FOM, LT, MT&lt;:SparseMatrixCSC, ROM}</code>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L112" target="_blank" rel="noopener">_solve_monomial!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, index::Int64, multiindex, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics) where {T, ORD, ORDP1, NVAR, FOM, LT, MT, ROM}</code>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L112" target="_blank" rel="noopener">_solve_monomial!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, index::Int64, multiindex, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics, reuse_factor::Val{REUSE}) where {T, ORD, ORDP1, NVAR, FOM, LT, MT&lt;:SparseMatrixCSC, ROM, REUSE}</code>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L112" target="_blank" rel="noopener">_solve_monomial!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, index::Int64, multiindex, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics, reuse_factor::Val{REUSE}) where {T, ORD, ORDP1, NVAR, FOM, LT, MT, ROM, REUSE}</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L116" target="_blank" rel="noopener">_solve_monomial!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, index::Int64, multiindex, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics) where {T, ORD, ORDP1, NVAR, FOM, LT, MT&lt;:SparseMatrixCSC, ROM}</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L116" target="_blank" rel="noopener">_solve_monomial!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, index::Int64, multiindex, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics) where {T, ORD, ORDP1, NVAR, FOM, LT, MT, ROM}</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L116" target="_blank" rel="noopener">_solve_monomial!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, index::Int64, multiindex, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics, reuse_factor::Val{REUSE}) where {T, ORD, ORDP1, NVAR, FOM, LT, MT&lt;:SparseMatrixCSC, ROM, REUSE}</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/CohomologicalEquations/EquationAssembly.jl#L116" target="_blank" rel="noopener">_solve_monomial!</a>(ctx::CohomologicalContext{T, ORD, ORDP1, NVAR, FOM, LT, MT}, index::Int64, multiindex, s, resonance::StaticArraysCore.SVector{ROM, Bool}, lower_order_couplings, external_dynamics, reuse_factor::Val{REUSE}) where {T, ORD, ORDP1, NVAR, FOM, LT, MT, ROM, REUSE}</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><pre><code>_solve_monomial&#33;&#40;ctx, index, multiindex, s, resonance,
@@ -4076,15 +4238,21 @@ W, R &#61; parametrise&#40;model, spectral, expansion_order; options&#41;</code>
 </ul>
 <pre><code>UMFPACK&#39;s symbolic analysis once on the bordered pattern and uses UMFPACK when UMFPACK
 picks its symmetric strategy &#40;stiffness-dominated structural models&#41;, KLU otherwise
-&#40;for instance incompressible flow with a zero pressure block&#41;. The choice depends
-only on the model, so solves stay reproducible;</code></pre>
+&#40;for instance incompressible flow with a zero pressure block&#41;. When every linear
+operator is real and exactly symmetric, a monomial resonant with no master mode and
+with a real superharmonic &#40;&#96;s &#61; 0&#96; in an undamped model, every real &#96;s&#96; in a damped
+one&#41; is solved instead by a real CHOLMOD Cholesky factorisation of &#96;L&#40;s&#41;&#96;, several
+times faster and lighter than the complex LU &#40;×10 on a 146,421-DoF beam&#41;; if &#96;L&#40;s&#41;&#96;
+is not positive definite, that
+monomial and every later one take the LU path. The choice depends only on the model,
+so solves stay reproducible;</code></pre>
 <ul>
-<li><p><code>:klu</code> requires sparse full-order matrices and forces KLU;</p>
+<li><p><code>:klu</code> requires sparse full-order matrices and forces KLU for every monomial;</p>
 </li>
 <li><p><code>:umfpack</code> requires sparse full-order matrices and forces Julia&#39;s built-in</p>
 </li>
 </ul>
-<pre><code>SuiteSparse UMFPACK solver;</code></pre>
+<pre><code>SuiteSparse UMFPACK solver for every monomial;</code></pre>
 <ul>
 <li><p><code>:pardiso</code> requires sparse full-order matrices and an active Pardiso extension,</p>
 </li>
@@ -5174,7 +5342,7 @@ _finish_observer&#33;&#40;observer&#41;</code></pre>
 <div class="doc doc-function" id="ParametrisationSolver-_replace_options" data-doc-name="_replace_options" data-doc-module="ParametrisationSolver">
   <div class="doc-sig">
     <span class="badge f">function</span>
-    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/ParametrisationSolver/Configuration.jl#L209" target="_blank" rel="noopener">_replace_options</a>(options::ParametrisationOptions; backend, grouping, residual_check, residual_tolerance, max_refinement_steps, validate_mset, checkpoint, show_progress, verbose, setup_io)</code>
+    <code><a href="https://github.com/MORFEproject/MORFE.jl/blob/main/src/ParametrisationMethod/ParametrisationSolver/Configuration.jl#L215" target="_blank" rel="noopener">_replace_options</a>(options::ParametrisationOptions; backend, grouping, residual_check, residual_tolerance, max_refinement_steps, validate_mset, checkpoint, show_progress, verbose, setup_io)</code>
   </div>
   <div class="doc-body">
 <div class="markdown"><pre><code>_replace_options&#40;options; overrides...&#41; -&gt; ParametrisationOptions</code></pre>

@@ -95,6 +95,21 @@ pivot sequence.
 - `refinement_work::Vector{T}` — lazily allocated correction workspace.
 - `max_relative_residual::RT` — largest accepted backward error observed so far.
 - `refinement_count::Int` — total KLU or UMFPACK refinement corrections performed.
+- `cholesky_enabled::Bool` — whether qualifying monomials may use the real Cholesky
+  factorisation of [`_CholeskyPath`](@ref): `backend = :auto` with a KLU or UMFPACK backend
+  and `Float64` operators, pending the symmetry check below. Cleared for the rest of the
+  solve when that check or a factorisation attempt fails.
+- `cholesky_operators::Any` — the operators `B₀, …, B_ORD` while their exact symmetry is
+  still unchecked, then `nothing`. The check (`_symmetric_real_operators`, one pass over
+  every operator) runs at the first qualifying monomial, so a solve with none never pays
+  for it.
+- `cholesky::Any` — the [`_CholeskyPath`](@ref), `nothing` until the first qualifying
+  monomial.
+- `last_factor::Symbol` — `:lu`, `:cholesky` or `:none`: which factorisation the previous
+  solve left current. Exact factor reuse reuses only that one, so a monomial never reuses
+  an LU factor computed before an intervening Cholesky solve.
+- `cholesky_factorisations::Int` — successful Cholesky factorisations so far, a diagnostic
+  like `refinement_count`.
 
 `mutable` is load-bearing, not incidental: the Pardiso branch attaches a finaliser to
 release C-side memory, and Julia refuses to finalise an immutable object.
@@ -114,6 +129,11 @@ mutable struct SparseLinearSolverState{T, B <: AbstractSparseBackend, RT <: Real
     refinement_work::Vector{T}
     max_relative_residual::RT
     refinement_count::Int
+    cholesky_enabled::Bool               # real Cholesky path allowed for this solve
+    cholesky_operators::Any              # operators until their symmetry is checked
+    cholesky::Any                        # nothing until the first qualifying monomial
+    last_factor::Symbol                  # :none, :lu or :cholesky
+    cholesky_factorisations::Int
 end
 
 # UMFPACK Info index (zero-based) and value, from umfpack.h: the strategy the symbolic
@@ -185,8 +205,10 @@ end
 Initialise the sparse solver state and constant-pattern bordered template. Backend
 selection, residual verification, and refinement storage follow `options`. For
 `backend = :auto`, `linear_terms` (the operators `B₀, …, B_ORD`) let
-[`_auto_suitesparse_backend`](@ref) choose between UMFPACK and KLU; without them, `:auto`
-falls back to KLU. Pardiso runs only with `backend = :pardiso`.
+[`_auto_suitesparse_backend`](@ref) choose between UMFPACK and KLU, and enable the real
+Cholesky path of [`_CholeskyPath`](@ref) when they are real and exactly symmetric; without
+them, `:auto` falls back to KLU alone. Pardiso runs only with `backend = :pardiso`, and an
+explicit backend never hands a monomial to the Cholesky path.
 """
 function SparseLinearSolverState{T}(
         L_template::SparseMatrixCSC{T},
@@ -212,6 +234,8 @@ function SparseLinearSolverState{T}(
     backend = suitesparse == :umfpack ? UMFPACKBackend{verify}() :
               ps === nothing ? KLUBackend{verify}() :
               PardisoBackend{typeof(ps), verify}(ps)
+    cholesky_enabled = requested == :auto && linear_terms !== nothing &&
+                       !(backend isa PardisoBackend) && RT == Float64
     state = SparseLinearSolverState{T, typeof(backend), RT}(
         bordered, L_template, L_mappings, border_row_base,
         backend isa PardisoBackend ? Vector{T}(undef, nsys) : T[],
@@ -220,8 +244,12 @@ function SparseLinearSolverState{T}(
         options === nothing ? 3 : options.max_refinement_steps,
         isnothing(residual_tolerance) || backend isa PardisoBackend ? T[] :
         Vector{T}(undef, nsys),
-        T[], zero(RT), 0
+        T[], zero(RT), 0,
+        cholesky_enabled, nothing, nothing, :none, 0
     )
+    # Stored after construction: passed through the constructor call above, which is
+    # dispatched at run time (the backend type is), the operator tuple was boxed twice.
+    cholesky_enabled && (state.cholesky_operators = linear_terms)
     # Pardiso's factorisation lives in C-side memory the GC does not track, so it has
     # to be released explicitly or every solve leaks one factorisation. This is also
     # why the struct is `mutable`: Julia will not attach a finaliser to an immutable

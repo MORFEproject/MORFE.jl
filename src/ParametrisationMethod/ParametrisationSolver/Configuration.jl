@@ -89,11 +89,17 @@ direct keywords of `parametrise`. Mathematical choices (`resonance` and
   - `:auto` uses dense LU for dense full-order matrices. For sparse matrices it runs
 	UMFPACK's symbolic analysis once on the bordered pattern and uses UMFPACK when UMFPACK
 	picks its symmetric strategy (stiffness-dominated structural models), KLU otherwise
-	(for instance incompressible flow with a zero pressure block). The choice depends
-	only on the model, so solves stay reproducible;
-  - `:klu` requires sparse full-order matrices and forces KLU;
+	(for instance incompressible flow with a zero pressure block). When every linear
+	operator is real and exactly symmetric, a monomial resonant with no master mode and
+	with a real superharmonic (`s = 0` in an undamped model, every real `s` in a damped
+	one) is solved instead by a real CHOLMOD Cholesky factorisation of `L(s)`, several
+	times faster and lighter than the complex LU (×10 on a 146,421-DoF beam); if `L(s)`
+	is not positive definite, that
+	monomial and every later one take the LU path. The choice depends only on the model,
+	so solves stay reproducible;
+  - `:klu` requires sparse full-order matrices and forces KLU for every monomial;
   - `:umfpack` requires sparse full-order matrices and forces Julia's built-in
-	SuiteSparse UMFPACK solver;
+	SuiteSparse UMFPACK solver for every monomial;
   - `:pardiso` requires sparse full-order matrices and an active Pardiso extension,
 	otherwise construction of the solver fails. `:auto` never chooses Pardiso, which has
 	not been benchmarked on MORFE's bordered systems.

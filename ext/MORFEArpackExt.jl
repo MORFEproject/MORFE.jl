@@ -137,6 +137,29 @@ function MORFE.SpectralDecomposition.eigensolve_left(
     return eigenvalues, left_eigenvectors
 end
 
+# ── Shift-invert at σ = 0 for the structural pencil (K, M) ────────────────────────
+
+"""
+	_structural_eigs(stiffness, mass, nev) -> (ω², ϕ, ...)
+
+The `nev` eigenpairs of `K ϕ = ω² M ϕ` nearest `σ = 0`, by ARPACK shift-invert, solved as
+the pencil `(−K) ϕ = ω² (−M) ϕ`, which has the same eigenpairs.
+
+For a generalised problem with a shift, Arpack transforms explicitly to the standard
+problem with operator `(σB − A)⁻¹ B` and factorises `σB − A` with `factorize`. For
+`(A, B) = (K, M)` that matrix is `−K`, negative definite: an exactly symmetric `K` then
+makes `factorize` fail its Cholesky attempt and fall back to CHOLMOD's simplicial `LDLᵀ`
+without pivoting (on a 146,421-DoF beam: 49 s instead of 6.5 s, and the first eigenvalue
+1.4e-7 away from its own Rayleigh quotient instead of 1e-10). For `(−K, −M)` the operator
+`(σ(−M) + K)⁻¹ (−M) = −K⁻¹M` is the same, so is every Arnoldi step, but the factorised
+matrix is `K`: positive definite, so Cholesky. A non-symmetric `K` is factorised by LU
+either way, and the result is bitwise identical to `eigs(K, M; sigma = 0)`. No assumption
+on `M` is added.
+"""
+function _structural_eigs(stiffness, mass, nev)
+    return eigs(-stiffness, -mass; nev, which = :LM, sigma = 0.0, check = 1)
+end
+
 # ── StructureModalDampingEigensolver.solve(mass, stiffness, solver) ────────────
 # The thin wrapper solve(model, solver) stays in core and delegates here.
 
@@ -145,7 +168,7 @@ function MORFE.SpectralDecomposition.eigensolve(
         stiffness::AbstractMatrix{T},
         solver::MORFE.SpectralDecomposition.StructureModalDampingEigensolver
 ) where {T}
-    ω2, ϕ = eigs(stiffness, mass; nev = solver.nev, which = :LM, sigma = 0.0, check = 1)
+    ω2, ϕ = _structural_eigs(stiffness, mass, solver.nev)
     any(x -> abs(imag(x)) > 1e-12 * abs(real(x)), ω2) && error("Eigenvalues not real.")
     # Shift-invert returns the nev eigenvalues nearest σ = 0 without promising their
     # order; sort them so that mode k is the k-th lowest frequency.

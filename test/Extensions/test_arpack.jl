@@ -60,4 +60,29 @@ end
     C = under.α * M + under.β * K
     ep = spectrum(NthOrderModel((K, C, M)), under; sorter! = (args...) -> nothing)
     @test size(ep.left_eigenmodes_orders) == size(ep.eigenmodes)
+
+    # An exactly symmetric, coupled pair (a spring chain with a lumped mass) against the
+    # dense generalised eigenproblem. The shift-invert factorises K itself, positive
+    # definite, so its Cholesky applies (see `eigensolve` in MORFEArpackExt).
+    n = 40
+    chain = spdiagm(-1 => fill(-1.0, n - 1), 0 => fill(2.0, n), 1 => fill(-1.0, n - 1))
+    lumped = spdiagm(0 => [1.0 + 0.1k for k in 1:n])
+    @test issymmetric(chain) && issymmetric(lumped)
+    λc, Yc = eigensolve(lumped, chain, StructureModalDampingEigensolver(4, 0.0, 0.0))
+    ω_dense = sqrt.(eigen(Symmetric(Matrix(chain)), Symmetric(Matrix(lumped))).values[1:4])
+    @test abs.(λc[1:2:end]) ≈ ω_dense rtol=1e-10
+    for k in 1:4
+        φ = real.(Yc[:, 1, 2k - 1])
+        @test norm(chain * φ - ω_dense[k]^2 * (lumped * φ)) <= 1e-8 * norm(chain * φ)
+    end
+
+    # A non-symmetric stiffness with real spectrum (off-diagonal products positive, diagonal
+    # large enough to keep it positive definite) takes the LU path, as before the negated
+    # pencil was introduced.
+    lopsided = spdiagm(-1 => fill(-1.0, n - 1), 0 => fill(2.1, n), 1 => fill(-1.02, n - 1))
+    @test !issymmetric(lopsided)
+    @test minimum(real.(eigvals(Matrix(lopsided), Matrix(lumped)))) > 0
+    λl, _ = eigensolve(lumped, lopsided, StructureModalDampingEigensolver(4, 0.0, 0.0))
+    ω_lopsided = sqrt.(sort(real.(eigvals(Matrix(lopsided), Matrix(lumped))))[1:4])
+    @test abs.(λl[1:2:end]) ≈ ω_lopsided rtol=1e-10
 end
